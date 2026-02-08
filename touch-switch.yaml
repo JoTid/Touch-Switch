@@ -1,0 +1,128 @@
+esphome:
+  name: touch-switch
+  friendly_name: Touch Switch
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+    # type: esp-idf
+  # Fixes the warning in the log
+  variant: ESP32
+  # If your chip is newer, this enables modern instructions
+  # minimum_chip_revision: 3
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: !secret touch_switch_ha_api_key
+
+ota:
+  - platform: esphome
+    password: !secret touch_switch_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  # manual IP added because the ESP is on a different network
+  manual_ip:
+    # Set this to the IP of the ESP
+    static_ip: !secret touch_switch_static_ip
+    # Set this to the IP address of the router. Often ends with .1
+    gateway: !secret touch_switch_gateway
+    # The subnet of the network. 255.255.255.0 works for most home networks.
+    subnet: !secret touch_switch_subnet
+
+  power_save_mode: none
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "Capacitive-Switch"
+    password: !secret touch_switch_ap_password
+
+# Enable logging
+logger:
+  level: INFO
+
+captive_portal:
+
+# Add a global variable to track if a gesture was handled
+globals:
+  - id: gesture_handled
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+binary_sensor:
+  - platform: gpio
+    name: "Touch Switch"
+    pin: 
+      number: GPIO4
+      # The TTP223 usually outputs HIGH (1) when touched.
+      # If your module is inverted, you can add "inverted: true" here.
+      mode: INPUT
+    id: touch_button
+    # Adding a small filter to prevent ghost triggers
+    filters:
+      - delayed_on: 20ms # Debouncing
+      - delayed_off: 20ms
+
+    on_press:
+      then:
+        - globals.set:
+            id: gesture_handled
+            value: 'false'
+        - text_sensor.template.publish: { id: last_action, state: "Touching..." }
+
+    on_release:
+      then:
+        - delay: 600ms # Slightly longer than the max multi_click OFF time
+        - lambda: |-
+            if (!id(gesture_handled)) {
+              id(last_action).publish_state("Idle / No Gesture");
+            }
+
+    on_multi_click:
+      # 1. Short Touch
+      - timing:
+          - ON for at most 0.6s
+          - OFF for at least 0.35s
+        then:
+          - globals.set: { id: gesture_handled, value: 'true' }
+          - homeassistant.event: { event: esphome.touch_action, data: { action: "short_touch" } }
+          - text_sensor.template.publish: { id: last_action, state: "Short Touch" }
+
+      # 2. Double Touch
+      - timing:
+          - ON for at most 0.5s
+          - OFF for at most 0.35s
+          - ON for at most 0.5s
+        then:
+          - globals.set: { id: gesture_handled, value: 'true' }
+          - homeassistant.event: { event: esphome.touch_action, data: { action: "double_touch" } }
+          - text_sensor.template.publish: { id: last_action, state: "Double Touch" }
+
+      # 3. Long Touch
+      - timing:
+          - ON for 0.6s to 5s
+          - OFF for at least 0.1s
+        then:
+          - globals.set: { id: gesture_handled, value: 'true' }
+          - homeassistant.event: { event: esphome.touch_action, data: { action: "long_touch" } }
+          - text_sensor.template.publish: { id: last_action, state: "Long Touch" }
+
+      # 4. Ultra Long Touch
+      - timing:
+          - ON for at least 5s
+        then:
+          - globals.set: { id: gesture_handled, value: 'true' }
+          - homeassistant.event: { event: esphome.touch_action, data: { action: "ultra_long_touch" } }
+          - text_sensor.template.publish: { id: last_action, state: "Ultra Long Touch" }
+
+# Optional: A sensor to show the last action in the HA UI
+text_sensor:
+  - platform: template
+    name: "Last Touch Action"
+    id: last_action
+    icon: "mdi:gesture-tap"      
