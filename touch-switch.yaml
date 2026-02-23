@@ -5,8 +5,7 @@ esphome:
 esp32:
   board: esp32dev
   framework:
-    type: arduino
-    # type: esp-idf
+    type: esp-idf
   # Fixes the warning in the log
   variant: ESP32
   # If your chip is newer, this enables modern instructions
